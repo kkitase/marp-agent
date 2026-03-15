@@ -1,6 +1,12 @@
-import { useState, useRef } from 'react';
-import { Authenticator } from '@aws-amplify/ui-react';
-import '@aws-amplify/ui-react/styles.css';
+import { useState, useRef, useEffect } from 'react';
+import {
+  getFirebaseAuth,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  onAuthChange,
+} from './firebaseConfig';
+import type { User } from 'firebase/auth';
 import { Chat } from './components/Chat';
 import { SlidePreview } from './components/SlidePreview';
 import { ShareConfirmModal } from './components/ShareConfirmModal';
@@ -13,66 +19,188 @@ const useMock = import.meta.env.VITE_USE_MOCK === 'true';
 
 type Tab = 'chat' | 'preview';
 
-// モックのsignOut関数
-const mockSignOut = () => {
-  console.log('Mock signOut called');
-};
+/**
+ * Firebase Auth ログインフォーム
+ */
+function AuthScreen() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
-const authComponents = {
-  Header() {
-    return (
-      <div className="text-center py-4">
-        <h1 className="text-2xl font-bold text-white">
-          パワポ作るマン　by みのるん
-        </h1>
-        <p className="text-sm text-white/80 mt-1">
-          誰でもアカウントを作って利用できます！<br/>
-          （1日50名超えるとエラー）
-        </p>
-      </div>
-    );
-  },
-  Footer() {
-    return (
-      <div className="text-center py-3 px-4">
-        <p className="text-xs text-white/70 leading-relaxed">
-          登録されたメールアドレスは認証目的でのみ使用します。
-        </p>
-        <p className="text-xs text-white/70 mt-2">
-          <a
-            href="https://github.com/minorun365/marp-agent"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline hover:text-white transition-colors"
-          >
-            GitHub
-          </a>
-          {' / '}
-          <a
-            href="https://x.com/minorun365"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline hover:text-white transition-colors"
-          >
-            X
-          </a>
-        </p>
-      </div>
-    );
-  },
-};
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
 
-function App() {
-  // モックモード時は認証をスキップ（ローカル開発用）
-  if (useMock) {
-    return <MainApp signOut={mockSignOut} />;
-  }
+    const auth = getFirebaseAuth();
+    if (!auth) {
+      setError('Firebase Auth が初期化されていません');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      if (isSignUp) {
+        await createUserWithEmailAndPassword(auth, email, password);
+      } else {
+        await signInWithEmailAndPassword(auth, email, password);
+      }
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : '認証エラーが発生しました';
+      // Firebase エラーコードをユーザー向けメッセージに変換
+      if (errorMessage.includes('wrong-password') || errorMessage.includes('invalid-credential')) {
+        setError('メールアドレスまたはパスワードが正しくありません');
+      } else if (errorMessage.includes('email-already-in-use')) {
+        setError('このメールアドレスは既に登録されています');
+      } else if (errorMessage.includes('weak-password')) {
+        setError('パスワードは6文字以上にしてください');
+      } else if (errorMessage.includes('invalid-email')) {
+        setError('メールアドレスの形式が正しくありません');
+      } else if (errorMessage.includes('too-many-requests')) {
+        setError('ログイン試行回数が多すぎます。しばらく待ってからお試しください');
+      } else {
+        setError(errorMessage);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <Authenticator components={authComponents}>
-      {({ signOut }) => <MainApp signOut={signOut} />}
-    </Authenticator>
+    <div className="min-h-screen flex items-center justify-center bg-gray-100">
+      <div className="bg-white p-8 rounded-xl shadow-lg w-full max-w-md">
+        <div className="text-center mb-6">
+          <h1 className="text-2xl font-bold text-gray-800">
+            パワポ作るマン　by みのるん
+          </h1>
+          <p className="text-sm text-gray-500 mt-1">
+            誰でもアカウントを作って利用できます！<br/>
+            （1日50名超えるとエラー）
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
+              メールアドレス
+            </label>
+            <input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+              パスワード
+            </label>
+            <input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              required
+              minLength={6}
+            />
+          </div>
+
+          {error && (
+            <p className="text-red-600 text-sm">{error}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+          >
+            {loading ? '処理中...' : isSignUp ? 'アカウント作成' : 'ログイン'}
+          </button>
+        </form>
+
+        <div className="mt-4 text-center">
+          <button
+            onClick={() => { setIsSignUp(!isSignUp); setError(null); }}
+            className="text-sm text-blue-600 hover:underline"
+          >
+            {isSignUp ? '既にアカウントをお持ちの方' : 'アカウントを新規作成'}
+          </button>
+        </div>
+
+        <div className="mt-6 text-center">
+          <p className="text-xs text-gray-400 leading-relaxed">
+            登録されたメールアドレスは認証目的でのみ使用します。
+          </p>
+          <p className="text-xs text-gray-400 mt-2">
+            <a
+              href="https://github.com/minorun365/marp-agent"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-gray-600 transition-colors"
+            >
+              GitHub
+            </a>
+            {' / '}
+            <a
+              href="https://x.com/minorun365"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-gray-600 transition-colors"
+            >
+              X
+            </a>
+          </p>
+        </div>
+      </div>
+    </div>
   );
+}
+
+function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(!useMock);
+
+  useEffect(() => {
+    if (useMock) return;
+
+    const unsubscribe = onAuthChange((firebaseUser) => {
+      setUser(firebaseUser);
+      setLoading(false);
+    });
+    return unsubscribe;
+  }, []);
+
+  // モックモード
+  if (useMock) {
+    return <MainApp signOut={() => console.log('Mock signOut called')} />;
+  }
+
+  // 認証チェック中
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-100">
+        <p className="text-gray-500">読み込み中...</p>
+      </div>
+    );
+  }
+
+  // 未ログイン
+  if (!user) {
+    return <AuthScreen />;
+  }
+
+  // ログイン済み
+  const handleSignOut = async () => {
+    const auth = getFirebaseAuth();
+    if (auth) await signOut(auth);
+  };
+
+  return <MainApp signOut={handleSignOut} />;
 }
 
 function MainApp({ signOut }: { signOut?: () => void }) {
@@ -187,7 +315,7 @@ function MainApp({ signOut }: { signOut?: () => void }) {
             <h1 className="text-lg md:text-2xl font-bold truncate">
               パワポ作るマン　<span className="text-base md:text-lg font-normal ml-1">by みのるん</span>
             </h1>
-            <p className="text-xs md:text-sm text-white/50 truncate">AgentCore ＆ Amplifyでフルサーバーレス構築！</p>
+            <p className="text-xs md:text-sm text-white/50 truncate">Cloud Run ＆ Firebase でフルサーバーレス構築！</p>
           </div>
           <button
             onClick={signOut}

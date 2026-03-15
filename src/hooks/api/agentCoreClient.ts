@@ -1,9 +1,9 @@
 /**
- * AgentCore API呼び出し（エージェント実行）
+ * Cloud Run API クライアント（エージェント実行）
+ * Cognito → Firebase Auth に移行済み
  */
 
-import { fetchAuthSession } from 'aws-amplify/auth';
-import outputs from '../../../amplify_outputs.json';
+import { getIdToken, getApiBaseUrl } from '../../firebaseConfig';
 import { readSSEStream } from '../streaming/sseParser';
 import type { ModelType } from '../../components/Chat/types';
 
@@ -20,25 +20,20 @@ export interface AgentCoreCallbacks {
 export type { ModelType } from '../../components/Chat/types';
 
 /**
- * AgentCore APIのベースURL・認証情報を取得
+ * Cloud Run API のURL・認証情報を取得
  */
 export async function getAgentCoreConfig() {
-  const runtimeArn = outputs.custom?.agentRuntimeArn;
-  if (!runtimeArn) {
-    throw new Error('AgentCore runtime ARN not configured');
+  const baseUrl = getApiBaseUrl();
+  const url = `${baseUrl}/invoke`;
+
+  // モックモード時は認証スキップ
+  const useMock = import.meta.env.VITE_USE_MOCK === 'true';
+  if (useMock) {
+    return { url, accessToken: 'mock-token' };
   }
 
-  // ARNからリージョンを抽出
-  const arnParts = runtimeArn.split(':');
-  const region = arnParts[3];
-  const encodedArn = encodeURIComponent(runtimeArn);
-
-  const url = `https://bedrock-agentcore.${region}.amazonaws.com/runtimes/${encodedArn}/invocations?qualifier=DEFAULT`;
-
-  // Cognito認証トークンを取得
-  const session = await fetchAuthSession();
-  const accessToken = session.tokens?.accessToken?.toString();
-
+  // Firebase Auth ID トークンを取得
+  const accessToken = await getIdToken();
   if (!accessToken) {
     throw new Error('認証が必要です。ログインしてください。');
   }
@@ -104,7 +99,7 @@ export async function invokeAgent(
         'Content-Type': 'application/json',
         'Accept': 'text/event-stream',
         'Authorization': `Bearer ${accessToken}`,
-        ...(sessionId && { 'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': sessionId }),
+        ...(sessionId && { 'X-Session-Id': sessionId }),
       },
       body: JSON.stringify({
         prompt,
