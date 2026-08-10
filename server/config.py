@@ -10,8 +10,8 @@ def get_model_id(model_type: str = "flash") -> str:
     if env_model:
         return env_model
 
-    # デフォルトは gemini-3-flash-preview（ユーザールール準拠）
-    return "gemini-3-flash-preview"
+    # デフォルトは gemini-3.6-flash（ユーザールール準拠）
+    return "gemini-3.6-flash"
 
 
 SYSTEM_PROMPT = """あなたは「パワポ作るマン」、Marp形式スライド作成AIアシスタントです。
